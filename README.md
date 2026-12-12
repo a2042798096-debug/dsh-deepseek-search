@@ -160,11 +160,12 @@ $plugin = "C:\path\to\dsh-deepseek-search"
 - API 引擎：Tavily、Exa、Firecrawl、Brave、Serper。
 - 每个引擎可单独启用/停用；API 引擎填写 Key 后才会可用。
 - “抓取与结果设置”可调：每引擎结果数、单引擎超时、整次搜索超时、每页正文上限、深度收集默认页数、缓存时间。
+- “网络代理”卡片可填 http/https 代理地址（支持账号密码）、TLS 代理的证书域名（SNI）、证书校验开关和直连绕过域名，并有“测试代理”按钮：显示每个探测点的状态、耗时、出口 IP 和警告（如缺少 undici）。
 - “试搜”会使用**已保存**的配置，直接显示聚合后的前 10 条结果和引擎来源。
 - 某个引擎最近失败时，会显示“最近错误”；常见是反爬、超时或 Key 无效。
 - 页面顶部有数据流向提示：查询会发往已启用的引擎/API 服务商，不需要的引擎直接关掉。
 
-Key 只写入本机配置文件，设置页只显示 `••••` 加后四位；保存时留空表示保持原 Key。
+Key 只写入本机配置文件，设置页只显示 `••••` 加后四位；保存时留空表示保持原 Key。代理地址里的密码同样会被遮成 `••••`；不改动代理地址这一栏就保持已保存的代理不变，清空并保存才会关闭代理（详见下文「通过代理访问（可选）」）。
 
 ---
 
@@ -185,6 +186,8 @@ Key 只写入本机配置文件，设置页只显示 `••••` 加后四位
 | `firecrawl` | Firecrawl | API | 关 | 需 `FIRECRAWL_API_KEY` |
 | `brave` | Brave Search | API | 关 | 需 `BRAVE_API_KEY` |
 | `serper` | Serper (Google) | API | 关 | 需 `SERPER_API_KEY` |
+
+在设置页「网络代理」卡片或配置文件里给本插件配好代理后，DuckDuckGo 等需要代理的境外引擎就可以开起来用（见下文「通过代理访问（可选）」）。
 
 ### 配置文件
 
@@ -218,12 +221,67 @@ C:\Users\<你的用户名>\.dsh\deepseek-search\config.json
     "researchMaxPages": 6,
     "concurrency": 3,
     "readerBaseURL": ""
+  },
+  "network": {
+    "proxyURL": "",
+    "proxyTLSServername": "",
+    "proxyTLSInsecure": false,
+    "proxyBypass": ""
   }
 }
 ```
 
 - `weight` 影响 RRF 排序权重，默认必应 1、百度 0.95、搜狗 0.85、360 0.8，API 引擎略高。
 - `readerBaseURL` 可选：正文过短时调用第三方阅读器，支持 `{url}` 占位符，例如 `https://r.jina.ai/{url}`。默认关闭。
+
+### 通过代理访问（可选）
+
+需要代理才能访问境外搜索引擎或网站时，可以在设置页「网络代理」卡片里配置，也可以直接在配置文件加一个 `network` 段。保存后立即生效，不需要重启。
+
+| 字段 | 含义 | 默认值 |
+| --- | --- | --- |
+| `proxyURL` | 代理地址，只支持 `http://host:port` 或 `https://host:port`；可带账号密码，写成 `http://user:pass@host:port`；留空 = 关闭代理 | `""` |
+| `proxyTLSServername` | 连接 TLS 代理时用于校验证书的域名（SNI）；只在代理地址写了 IP 而证书签给域名时需要填 | `""` |
+| `proxyTLSInsecure` | 是否跳过代理证书校验；仅在代理使用自签名证书时开启 | `false` |
+| `proxyBypass` | 逗号分隔的域名后缀列表，命中的请求不走代理（`NO_PROXY` 风格） | `""` |
+
+**示例 1：明文 HTTP 代理**
+
+```json
+"network": {
+  "proxyURL": "http://127.0.0.1:7890"
+}
+```
+
+带账号密码就写成 `"proxyURL": "http://user:pass@127.0.0.1:7890"`；密码里有 `@`、`:` 等特殊字符时要做 URL 编码（例如 `@` 写成 `%40`）。
+
+**示例 2：TLS 代理（带 SNI 覆盖）**
+
+```json
+"network": {
+  "proxyURL": "https://user:pass@127.0.0.1:2227",
+  "proxyTLSServername": "proxy.example.com"
+}
+```
+
+代理地址填的是 IP 时，TLS 默认拿这个 IP 去校验证书，域名对不上就会握手失败；所以要用 `proxyTLSServername` 填证书实际签给的域名（证书的 CN/SAN 必须包含它）。如果代理证书是公网 CA 签发的，**不要**开 `proxyTLSInsecure`；只有确定代理用的是自签名证书，才把它设为 `true`。
+
+**代理的生效范围**：
+
+- 只有**本插件自己发出**的搜索请求与网页抓取走这个代理；
+- DSH 内核自己的 `web_fetch`、以及本插件回退抓取用的 `ctx.web.fetch()`（含依赖它的正文提取）**不受**本插件代理影响，仍按 DSH 自身的网络/代理设置走。这不是全局代理，别把它当成“开了就全部联网都走代理”。
+
+**安全说明**：
+
+- 代理地址（含账号密码）只保存在 `~/.dsh/deepseek-search/config.json`，该文件尽力设为 0600；
+- 设置页回显和日志都会把密码部分遮成 `••••`；你没编辑代理地址这一栏时，保存不会把脱敏串写回文件，原密码保持不变；
+- 不建议把代理账号密码写进环境变量（进程环境更容易被其他程序读到）。
+
+**限制**：
+
+- 只支持 http/https 代理，**不支持 socks**（socks5/socks4）。填了不支持的协议会被服务端忽略，设置页“配置提示”会告诉你；
+- 域名绕过用 `proxyBypass` 字段，不读 `NO_PROXY` 环境变量；
+- 代理分发依赖 `undici`；加载不到时设置页会显示警告，所有请求保持直连。
 
 ---
 
@@ -282,6 +340,7 @@ C:\Users\<你的用户名>\.dsh\deepseek-search\config.json
 - 公众号、知乎、CSDN 等可能有反爬；`web_fetch` 失败时换用文章镜像或搜索结果里的其他来源。
 - PDF、压缩包、音视频会明确提示不支持。
 - 需要代理才能访问的站点，DSH 的 fetch 会按它的代理配置处理；搜索引擎默认直连，直连失败时会回退到 `ctx.web.fetch()`，因此也能复用 DSH 的代理。API 引擎的 POST 请求不会走这个回退。
+- 如果想让本插件自己的搜索/抓取直接走代理（例如启用 DuckDuckGo），在“网络代理”卡片配置，方法见「通过代理访问（可选）」；它和 DSH 自身的代理配置互不影响。
 - 如果错误是 `multiple usable web providers are registered (deepseek-fetch-api, http)`，说明 `web` 的 `fetchProvider` 没有被固定。请确认插件自带的 `cordis.patch.yml` 同时包含 `searchProvider: deepseek-search` 和 `fetchProvider: http`；旧版本可在 profile 的 `cordis.patch.yml` 里补上，然后重载/重启。
 
 ### 超时

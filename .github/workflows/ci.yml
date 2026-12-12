@@ -20,6 +20,9 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
       - name: Syntax check
         run: |
           for file in lib/*.mjs; do node --check "$file"; done
@@ -29,6 +32,7 @@ jobs:
         run: |
           node test/offline.test.mjs
           node test/client.test.mjs
+          node test/proxy.test.mjs
 
       - name: Package manifest check
         run: |

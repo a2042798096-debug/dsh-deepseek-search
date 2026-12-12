@@ -26,6 +26,12 @@
     "concurrency": 3,
     "readerBaseURL": ""
   },
+  "network": {
+    "proxyURL": "",
+    "proxyTLSServername": "",
+    "proxyTLSInsecure": false,
+    "proxyBypass": ""
+  },
   "ui": {
     "language": "zh"
   }

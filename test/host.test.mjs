@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Host 半集成测试：用内存里的假 ctx 和 defineTool 桩加载 lib/index.mjs，
  * 验证工具注册、搜索提供方、深度收集和设置页路由。
  *   node test/host.test.mjs
@@ -101,6 +101,7 @@ if (!collect.ok || collect.pages.length !== 1) throw new Error('web_collect 执�
 const engines = await tools.get('web_engines').execute({}, { signal: new AbortController().signal })
 console.log('web_engines:', engines.engines.length, 'engines')
 if (!engines.ok || engines.engines.length < 4) throw new Error('web_engines 执行失败')
+if (!engines.network || typeof engines.network.enabled !== 'boolean') throw new Error('web_engines 缺少 network 出口状态')
 
 async function callRoute(method, url, body) {
   const route = registered.routes[0]
@@ -148,6 +149,44 @@ if (!onDisk.engines.tavily.enabled || onDisk.engines.tavily.apiKey !== 'test-key
 const tested = await callRoute('POST', '/deepseek-search/test', { query: 'DeepSeek Harness' })
 console.log('POST test:', tested.statusCode, tested.data?.results?.length)
 if (tested.statusCode !== 200 || !tested.data?.ok) throw new Error('试搜失败')
+
+const proxyCheck = await callRoute('POST', '/deepseek-search/proxy-test', {})
+console.log('POST proxy-test:', proxyCheck.statusCode, 'probes:', proxyCheck.data?.probes?.length, 'exitIP:', proxyCheck.data?.exitIP || '(空)')
+if (proxyCheck.statusCode !== 200 || !Array.isArray(proxyCheck.data?.probes) || proxyCheck.data.probes.length === 0) {
+  throw new Error('代理自检路由返回异常')
+}
+for (const probe of proxyCheck.data.probes) {
+  if (typeof probe?.label !== 'string' || typeof probe?.status !== 'number' || typeof probe?.elapsedMs !== 'number') {
+    throw new Error('代理自检结果缺少必需字段')
+  }
+}
+if (proxyCheck.data?.network?.enabled !== false) throw new Error('默认配置下代理不应显示为已启用')
+if (proxyCheck.data?.warning || proxyCheck.data?.network?.warning) throw new Error('默认直连场景出现了代理警告')
+
+const withProxy = await callRoute('POST', '/deepseek-search/config', {
+  config: { network: { proxyURL: 'http://tester:sup3rsecret@127.0.0.1:59999', proxyBypass: 'cn.bing.com' } },
+  keys: {},
+})
+console.log('POST config(proxy):', withProxy.statusCode, '回显:', withProxy.data?.config?.network?.proxyURL, '生效:', withProxy.data?.network?.enabled)
+if (withProxy.data?.config?.network?.proxyURL?.includes('sup3rsecret')) throw new Error('设置页回显泄露了代理密码')
+if (withProxy.data?.network?.enabled !== true) throw new Error('代理状态没有按新配置生效')
+const diskWithProxy = JSON.parse(fs.readFileSync(configPath, 'utf8'))
+if (diskWithProxy.network?.proxyURL !== 'http://tester:sup3rsecret@127.0.0.1:59999') throw new Error('配置文件里的代理地址不正确')
+// 再提交一次脱敏回显：必须保留原密码，不能把 •••• 写进文件
+const maskedResubmit = await callRoute('POST', '/deepseek-search/config', {
+  config: { network: { proxyURL: withProxy.data.config.network.proxyURL } },
+  keys: {},
+})
+const diskAfterMasked = JSON.parse(fs.readFileSync(configPath, 'utf8'))
+console.log('脱敏回显再保存:', diskAfterMasked.network?.proxyURL)
+if (diskAfterMasked.network?.proxyURL !== 'http://tester:sup3rsecret@127.0.0.1:59999') throw new Error('脱敏回显覆盖了真实代理密码')
+if (!maskedResubmit.data?.warnings?.some((item) => item.includes('脱敏'))) throw new Error('脱敏回显没有给出提示')
+const enginesWithProxy = await tools.get('web_engines').execute({}, { signal: new AbortController().signal })
+console.log('web_engines network:', JSON.stringify(enginesWithProxy.network))
+if (enginesWithProxy.network?.enabled !== true || enginesWithProxy.network?.bypass?.[0] !== 'cn.bing.com') {
+  throw new Error('web_engines 没有正确回显代理状态')
+}
+if (JSON.stringify(enginesWithProxy).includes('sup3rsecret')) throw new Error('web_engines 泄露了代理密码')
 
 fs.rmSync(sandbox, { recursive: true, force: true })
 console.log('\nHOST TEST PASSED')
